@@ -1,0 +1,57 @@
+# midair-docker — a self-hosted midair alongside its MongoDB.
+#
+# Do not run this file by hand; use ./run.sh, which loads the release-baked
+# image you were given and fills the values below from its two arguments
+# (a Portal token and your public URL). Everything else is fixed on purpose:
+# the release is inside the image, data lives in ./data, and there is nothing
+# to point anywhere else.
+#
+#   ./run.sh <portal-token> <public-url>
+#
+# Data lives in ./data next to this file:
+#   ./data/midair  — the core's data volume (secret store, snapshots, uploads)
+#   ./data/mongo   — the MongoDB database
+#
+# Updating: drop in a newer archive and re-run ./run.sh — it loads the new
+# image and recreates the midair container. The ./data volumes are kept.
+
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    volumes:
+      - ./data/mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  midair:
+    # The ready, release-baked image restored by `docker load`; run.sh sets
+    # MIDAIR_IMAGE to the exact tag the archive carried.
+    image: ${MIDAIR_IMAGE:-midair-docker:main-latest}
+    # The release binary is linux/amd64 only; emulated on arm64 hosts.
+    platform: linux/amd64
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      # The only per-instance settings, all derived by run.sh from its two
+      # arguments. The release is baked in, so the token only lights up the
+      # self-update display and telemetry — it is not used to download.
+      MIDAIR_PORTAL_TOKEN: ${MIDAIR_PORTAL_TOKEN:-}
+      PUB_URL: ${PUB_URL:-http://localhost:8080}
+      PUB_FQDN: ${PUB_FQDN:-localhost}
+      COOKIE_INSECURE: ${COOKIE_INSECURE:-1}
+    ports:
+      - "${HOST_PORT:-8080}:80"
+    volumes:
+      - ./data/midair:/data
+      # midair drives the host's Docker daemon to run analysis / build / TE
+      # sandboxes. The containers it starts are SIBLINGS on the host daemon,
+      # not children of this one. On Linux run.sh adds docker-compose.hostnet.yml
+      # so the core can reach those sandboxes over the host's 127.0.0.1.
+      - /var/run/docker.sock:/var/run/docker.sock

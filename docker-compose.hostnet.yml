@@ -1,0 +1,32 @@
+# Host-networking overlay — Linux only.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
+#
+# Why: midair's analysis / build / TE sandboxes are started on the HOST Docker
+# daemon (via the mounted socket) and publish their ports on the host's
+# 127.0.0.1; the core then dials 127.0.0.1:<port>. A bridge-networked midair
+# container has its own loopback and cannot reach those, so the sandboxes are
+# unreachable. Putting midair on the host network makes its 127.0.0.1 the
+# host's, exactly as when the core runs natively — which is what it expects.
+#
+# Trade-offs: Linux only (host networking is not real on Docker Desktop for
+# Mac/Windows); the published-ports mapping no longer applies, so nginx binds
+# HOST_PORT on the host directly, and midair reaches MongoDB over the host
+# loopback (Mongo publishes it on 127.0.0.1).
+
+services:
+  mongo:
+    # Expose Mongo on the host loopback so the host-networked midair can reach
+    # it. Only on loopback — never off-box.
+    ports:
+      - "127.0.0.1:27017:27017"
+
+  midair:
+    network_mode: host
+    # Host networking ignores port mappings; nginx binds the real port itself.
+    ports: []
+    environment:
+      # nginx binds the final host port directly.
+      NGINX_LISTEN: "${HOST_PORT:-8080}"
+      # Mongo is reached over the host loopback now, not the compose network.
+      MIDAIR_DB_HOST: "127.0.0.1"
